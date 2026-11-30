@@ -1,0 +1,48 @@
+name: Jobkompass Daily Search
+
+on:
+  schedule:
+    - cron: "0 8 * * *"
+      timezone: "Europe/Berlin"
+  workflow_dispatch:
+
+concurrency:
+  group: jobkompass-daily-search
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  trigger-jobkompass:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Trigger protected Jobkompass search
+        env:
+          JOBKOMPASS_SITE_URL: "https://jobkompass-acceptance-20261126.naim-senguel.chatgpt.site"
+          JOBKOMPASS_SITE_ACCESS_TOKEN: ${{ secrets.JOBKOMPASS_SITE_ACCESS_TOKEN }}
+          JOBKOMPASS_AUTOMATION_SECRET: ${{ secrets.JOBKOMPASS_AUTOMATION_SECRET }}
+        run: |
+          set -euo pipefail
+          test -n "$JOBKOMPASS_SITE_ACCESS_TOKEN"
+          test -n "$JOBKOMPASS_AUTOMATION_SECRET"
+          response_file="$(mktemp)"
+          trap 'rm -f "$response_file"' EXIT
+          http_status="$(
+            curl --silent --show-error \
+              --retry 2 --retry-all-errors --retry-delay 10 \
+              --connect-timeout 30 --max-time 480 \
+              --request POST \
+              --header "OAI-Sites-Authorization: Bearer $JOBKOMPASS_SITE_ACCESS_TOKEN" \
+              --header "Authorization: Bearer $JOBKOMPASS_AUTOMATION_SECRET" \
+              --header "Content-Type: application/json" \
+              --output "$response_file" \
+              --write-out "%{http_code}" \
+              "$JOBKOMPASS_SITE_URL/api/jobs/search/automatic"
+          )"
+          if [ "$http_status" -lt 200 ] || [ "$http_status" -ge 300 ]; then
+            echo "Jobkompass request failed with HTTP $http_status"
+            exit 1
+          fi
+          echo "Jobkompass search completed successfully (HTTP $http_status)."
