@@ -2,7 +2,7 @@ name: Jobkompass Daily Search
 
 on:
   schedule:
-    - cron: "7,17,27 8 * * *"
+    - cron: "7 8 * * *"
       timezone: "Europe/Berlin"
   workflow_dispatch:
 
@@ -18,7 +18,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - name: Trigger protected Jobkompass search
+      - name: Trigger and verify protected Jobkompass search
         env:
           JOBKOMPASS_SITE_URL: "https://jobkompass-acceptance-20261126.naim-senguel.chatgpt.site"
           JOBKOMPASS_SITE_ACCESS_TOKEN: ${{ secrets.JOBKOMPASS_SITE_ACCESS_TOKEN }}
@@ -42,7 +42,20 @@ jobs:
               "$JOBKOMPASS_SITE_URL/api/jobs/search/automatic"
           )"
           if [ "$http_status" -lt 200 ] || [ "$http_status" -ge 300 ]; then
-            echo "Jobkompass request failed with HTTP $http_status"
+            echo "Jobkompass transport failed with HTTP $http_status"
             exit 1
           fi
-          echo "Jobkompass search completed successfully (HTTP $http_status)."
+          jq -e 'type == "object"' "$response_file" >/dev/null
+          jq '{ok, coverageComplete, runCount, runs: [.runs[] | {cycleId, cycleStatus, executionVerified, coverageComplete, directChecks, directFailures, stored}]}' "$response_file"
+          jq -e '
+            .ok == true
+            and (.runCount > 0)
+            and all(.runs[];
+              (.cycleId | type == "string" and length > 0)
+              and .executionVerified == true
+              and (.cycleStatus != "RUNNING" and .cycleStatus != "FAILED")
+              and (.directChecks > 0)
+              and (.directFailures | length == 0)
+            )
+          ' "$response_file" >/dev/null
+          echo "Jobkompass search cycle was executed, finalized and persisted."
